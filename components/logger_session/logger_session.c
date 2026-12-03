@@ -7,7 +7,6 @@
 #include "app_state.h"
 #include "debug_control.h"
 #include "edl_writer.h"
-#include "file_protect.h"
 #include "freertos/FreeRTOS.h"
 #include "sd_storage.h"
 #include "show_config.h"
@@ -209,15 +208,6 @@ esp_err_t logger_session_start_new_from_rtc(const rtc_datetime_t *rtc, bool rtc_
     if (writer_ret != ESP_OK) {
         logger_session_set_error(writer_ret, filename);
         return writer_ret;
-    }
-
-    esp_err_t protect_ret = file_protect_set_protected(filename, true);
-    if (protect_ret != ESP_OK && debug_control_is_enabled()) {
-        printf(
-            "LOGGER SESSION: auto protect failed for %s, err=%s\n",
-            filename,
-            esp_err_to_name(protect_ret)
-        );
     }
 
     portENTER_CRITICAL(&s_session_mux);
