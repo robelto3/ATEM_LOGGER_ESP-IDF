@@ -44,16 +44,16 @@ void app_main(void)
     // Trvalé síťové nastavení z NVS + servisní UART konzole.
     // UART zatím umí jen změnu IP adresy ESP/web serveru.
     ESP_ERROR_CHECK(net_config_init());
+
+    // Starší firmware přidával do NVS nepoužívaný příznak ke každému novému EDL.
+    ESP_ERROR_CHECK_WITHOUT_ABORT(file_protect_clear_legacy_entries());
+
     debug_control_init();
     ESP_ERROR_CHECK(serial_console_init());
 
     // Uložené názvy pořadů pro EDL TITLE.
     // Čítač pořadu se neukládá do NVS; dopočítává se z existujících EDL souborů na SD.
     ESP_ERROR_CHECK(show_config_init());
-
-    // Ochrana vybraných EDL souborů proti smazání.
-    // Stav ochrany je uložený v NVS.
-    ESP_ERROR_CHECK(file_protect_init());
 
     // OLED není kritický pro běh loggeru, webu ani záznamu na SD.
     esp_err_t display_ret = display_init();
