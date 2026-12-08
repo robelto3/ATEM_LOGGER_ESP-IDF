@@ -1400,7 +1400,7 @@ static void web_send_status_card(httpd_req_t *req)
     web_send_html_escaped(req, active_show);
     web_send_chunk(req, "</a></p>");
 
-    web_send_chunk(req, "<p>Soubor: <b><a id='home-file' class='current-file' href='/new_file' title='Uzavřít a vytvořit nový' onclick=\"return confirm('Opravdu uzavřít aktuální EDL soubor a vytvořit nový?');\">");
+    web_send_chunk(req, "<p>Soubor: <b><a id='home-file' class='current-file' href='/shows' title='Názvy pořadů'>");
     web_send_html_escaped(req, state.current_filename);
     web_send_chunk(req, "</a></b></p>");
 
@@ -2749,9 +2749,6 @@ static esp_err_t web_files_handler(httpd_req_t *req)
     web_send_chunk(req, (files_mode == WEB_FILES_MODE_ARCHIVE)
                         ? "<a class='btn btn-active' href='/files?mode=archive'>Archiv</a> "
                         : "<a class='btn' href='/files?mode=archive'>Archiv</a> ");
-    if (!archive_mode && !trash_mode) {
-        web_send_chunk(req, "<a class='btn' href='/new_file?back=files' onclick=\"return confirm('Opravdu uzavřít aktuální EDL soubor a vytvořit nový?');\">Uzavřít aktuální a vytvořit nový</a> ");
-    }
     web_send_chunk(req, (files_mode == WEB_FILES_MODE_TRASH)
                         ? "<a class='btn btn-active' href='/files?mode=trash'>Koš</a> "
                         : "<a class='btn' href='/files?mode=trash'>Koš</a> ");
@@ -2993,7 +2990,7 @@ static esp_err_t web_files_handler(httpd_req_t *req)
 
             web_send_chunk(req, "</td><td class='download-cell'>");
             if (is_current_file) {
-                web_send_chunk(req, "<span class='muted' title='Aktuální soubor nelze stáhnout, nejprve ho uzavřete tlačítkem Uzavřít aktuální a vytvořit nový'>stáhnout</span>");
+                web_send_chunk(req, "<span class='muted' title='Soubor bude dostupný ke stažení po ukončení záznamu'>stáhnout</span>");
             } else {
                 web_send_chunk(req, "<a href='/download?file=");
                 web_send_html_escaped(req, files[i].name);
