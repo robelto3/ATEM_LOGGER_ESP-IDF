@@ -53,7 +53,7 @@ static httpd_handle_t s_server = NULL;
 static esp_err_t web_get_query_value(httpd_req_t *req, const char *key, char *value, size_t value_len);
 
 // Režim výpisu souborů držíme jen v RAM.
-// Po resetu je výchozí filtr: soubory se střihy + aktuální soubor.
+// Po resetu se zobrazí soubory s alespoň dvěma střihy.
 typedef enum {
     WEB_FILES_MODE_WITH_CUTS = 0,
     WEB_FILES_MODE_ALL,
@@ -91,31 +91,25 @@ static const char *web_files_mode_label(web_files_mode_t mode)
     case WEB_FILES_MODE_ALL:
         return "všechny soubory";
     case WEB_FILES_MODE_EMPTY:
-        return "soubory se střihy = 0 + aktuální";
+        return "soubory s 0 nebo 1 střihem";
     case WEB_FILES_MODE_WITH_CUTS:
     default:
-        return "soubory se střihy + aktuální";
+        return "soubory s alespoň 2 střihy";
     }
 }
 
-static bool web_files_mode_should_show(web_files_mode_t mode, int cut_count, bool is_current_file)
+static bool web_files_mode_should_show(web_files_mode_t mode, int cut_count)
 {
-    if (mode == WEB_FILES_MODE_ARCHIVE || mode == WEB_FILES_MODE_TRASH) {
-        return true;
-    }
-
-    if (is_current_file) {
-        return true;
-    }
-
     switch (mode) {
     case WEB_FILES_MODE_ALL:
+    case WEB_FILES_MODE_ARCHIVE:
+    case WEB_FILES_MODE_TRASH:
         return true;
     case WEB_FILES_MODE_EMPTY:
-        return cut_count == 0;
+        return cut_count == 0 || cut_count == 1;
     case WEB_FILES_MODE_WITH_CUTS:
     default:
-        return cut_count > 0;
+        return cut_count > 1;
     }
 }
 
@@ -1400,7 +1394,7 @@ static void web_send_status_card(httpd_req_t *req)
     web_send_html_escaped(req, active_show);
     web_send_chunk(req, "</a></p>");
 
-    web_send_chunk(req, "<p>Soubor: <b><a id='home-file' class='current-file' href='/new_file' title='Uzavřít a vytvořit nový' onclick=\"return confirm('Opravdu uzavřít aktuální EDL soubor a vytvořit nový?');\">");
+    web_send_chunk(req, "<p>Soubor: <b><a id='home-file' class='current-file' href='/shows' title='Názvy pořadů'>");
     web_send_html_escaped(req, state.current_filename);
     web_send_chunk(req, "</a></b></p>");
 
@@ -1526,6 +1520,8 @@ static esp_err_t web_api_state_handler(httpd_req_t *req)
 
     web_send_chunk(req, "\"edl_file\":\"");
     web_send_json_escaped(req, session.filename);
+    web_send_chunk(req, "\",\"edl_title\":\"");
+    web_send_json_escaped(req, session.title);
     web_send_chunk(req, "\",\"edl_last_closed_file\":\"");
     web_send_json_escaped(req, session.last_closed_filename);
     web_send_chunk(req, "\",\"edl_error\":\"");
@@ -1567,6 +1563,8 @@ static esp_err_t web_send_edl_command_response(httpd_req_t *req, esp_err_t resul
 
     web_send_chunk(req, "\"edl_file\":\"");
     web_send_json_escaped(req, session.filename);
+    web_send_chunk(req, "\",\"edl_title\":\"");
+    web_send_json_escaped(req, session.title);
     web_send_chunk(req, "\",\"edl_last_closed_file\":\"");
     web_send_json_escaped(req, session.last_closed_filename);
     web_send_chunk(req, "\",\"error\":\"");
@@ -2321,9 +2319,9 @@ static void web_send_show_settings_form(httpd_req_t *req)
         web_send_chunk(req, "</div>");
     }
 
-    web_send_chunk(req, "<p><button class='btn link-like' type='submit'>Uložit a použít vybraný</button></p>");
+    web_send_chunk(req, "<p><button class='btn link-like' type='submit'>Uložit názvy a výběr</button></p>");
     web_send_chunk(req, "</form>");
-    web_send_chunk(req, "<p><small>Slot 1 nesmí být prázdný; při prázdné hodnotě se použije ATEM LOGGER. Při změně aktivního pořadu se automaticky založí nový EDL soubor.</small></p>");
+    web_send_chunk(req, "<p><small>Pokud první název necháte prázdný, použije se ATEM LOGGER. Vybraný název se použije při založení příštího EDL.</small></p>");
     web_send_chunk(req, "</div>");
 }
 
@@ -2342,15 +2340,7 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
     char body[WEB_FORM_BODY_MAX_LEN];
     esp_err_t body_ret = web_receive_form_body(req, body, sizeof(body));
 
-    uint8_t old_active_index = show_config_get_active_index();
-    char old_active_name[SHOW_CONFIG_NAME_MAX_LEN] = {0};
-    show_config_get_active_name(old_active_name, sizeof(old_active_name));
-
     bool ok = (body_ret == ESP_OK);
-    bool active_show_changed = false;
-    bool new_file_requested = false;
-    esp_err_t ret = ESP_OK;
-    esp_err_t new_file_ret = ESP_OK;
 
     if (ok) {
         for (uint8_t i = 0; i < SHOW_CONFIG_SLOT_COUNT; i++) {
@@ -2359,8 +2349,7 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
             snprintf(key, sizeof(key), "name%u", (unsigned)i);
 
             if (web_get_form_value_decoded(body, key, name, sizeof(name)) == ESP_OK) {
-                ret = show_config_set_name(i, name);
-                if (ret != ESP_OK) {
+                if (show_config_set_name(i, name) != ESP_OK) {
                     ok = false;
                     break;
                 }
@@ -2380,8 +2369,7 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
                     value = 0;
                 }
 
-                ret = show_config_set_active_index((uint8_t)value);
-                if (ret != ESP_OK) {
+                if (show_config_set_active_index((uint8_t)value) != ESP_OK) {
                     ok = false;
                 }
             } else {
@@ -2392,24 +2380,6 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
         }
     }
 
-    if (ok) {
-        uint8_t new_active_index = show_config_get_active_index();
-        char new_active_name[SHOW_CONFIG_NAME_MAX_LEN] = {0};
-        show_config_get_active_name(new_active_name, sizeof(new_active_name));
-
-        active_show_changed =
-            (old_active_index != new_active_index) ||
-            (strcmp(old_active_name, new_active_name) != 0);
-
-        // Když se změní aktivní pořad, rovnou přes logger frontu založíme nový EDL soubor.
-        // Díky frontě se nejdřív zpracují případné starší CUT eventy a nový soubor
-        // už dostane nový TITLE podle nově vybraného pořadu.
-        if (active_show_changed) {
-            new_file_ret = logger_events_submit_new_file();
-            new_file_requested = (new_file_ret == ESP_OK);
-        }
-    }
-
     web_send_html_header(req, "ATEM Logger - názvy pořadů uloženy");
     web_send_chunk(req, "<h1>Názvy pořadů</h1>");
     web_send_chunk(req, "<div class='card'>");
@@ -2417,19 +2387,9 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
         char active_name[SHOW_CONFIG_NAME_MAX_LEN] = {0};
         show_config_get_active_name(active_name, sizeof(active_name));
         web_send_chunk(req, "<p><span class='ok'>Názvy pořadů byly uloženy do NVS.</span></p>");
-        web_send_chunk(req, "<p>Aktivní pořad: <span class='active-show'>");
+        web_send_chunk(req, "<p>Pořad pro příští EDL: <span class='active-show'>");
         web_send_html_escaped(req, active_name);
         web_send_chunk(req, "</span></p>");
-
-        if (active_show_changed && new_file_requested) {
-            web_send_chunk(req, "<p><span class='ok'>Aktivní pořad se změnil, proto byl přes logger frontu založen nový EDL soubor.</span></p>");
-        } else if (active_show_changed) {
-            web_send_chunk(req, "<p><span class='bad'>Aktivní pořad se změnil, ale požadavek na nový EDL soubor se nepodařilo vložit do fronty: ");
-            web_send_html_escaped(req, esp_err_to_name(new_file_ret));
-            web_send_chunk(req, "</span></p>");
-        } else {
-            web_send_chunk(req, "<p><span class='muted'>Aktivní pořad se nezměnil, aktuální EDL soubor zůstává beze změny.</span></p>");
-        }
     } else {
         web_send_chunk(req, "<p><span class='bad'>Nastavení názvů pořadů se nepodařilo uložit.</span></p>");
     }
@@ -2787,9 +2747,6 @@ static esp_err_t web_files_handler(httpd_req_t *req)
     web_send_chunk(req, (files_mode == WEB_FILES_MODE_ARCHIVE)
                         ? "<a class='btn btn-active' href='/files?mode=archive'>Archiv</a> "
                         : "<a class='btn' href='/files?mode=archive'>Archiv</a> ");
-    if (!archive_mode && !trash_mode) {
-        web_send_chunk(req, "<a class='btn' href='/new_file?back=files' onclick=\"return confirm('Opravdu uzavřít aktuální EDL soubor a vytvořit nový?');\">Uzavřít aktuální a vytvořit nový</a> ");
-    }
     web_send_chunk(req, (files_mode == WEB_FILES_MODE_TRASH)
                         ? "<a class='btn btn-active' href='/files?mode=trash'>Koš</a> "
                         : "<a class='btn' href='/files?mode=trash'>Koš</a> ");
@@ -2876,7 +2833,7 @@ static esp_err_t web_files_handler(httpd_req_t *req)
 
     for (unsigned i = 0; i < total_loaded; i++) {
         files[i].cut_count = web_read_edl_info_for_file_location(files[i].name, archive_mode, trash_mode, files[i].edl_title, sizeof(files[i].edl_title));
-        if (web_files_mode_should_show(files_mode, files[i].cut_count, files[i].is_current_file)) {
+        if (web_files_mode_should_show(files_mode, files[i].cut_count)) {
             if (filtered_count != i) {
                 files[filtered_count] = files[i];
             }
@@ -3031,7 +2988,7 @@ static esp_err_t web_files_handler(httpd_req_t *req)
 
             web_send_chunk(req, "</td><td class='download-cell'>");
             if (is_current_file) {
-                web_send_chunk(req, "<span class='muted' title='Aktuální soubor nelze stáhnout, nejprve ho uzavřete tlačítkem Uzavřít aktuální a vytvořit nový'>stáhnout</span>");
+                web_send_chunk(req, "<span class='muted' title='Soubor bude dostupný ke stažení po ukončení záznamu'>stáhnout</span>");
             } else {
                 web_send_chunk(req, "<a href='/download?file=");
                 web_send_html_escaped(req, files[i].name);
