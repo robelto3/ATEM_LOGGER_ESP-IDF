@@ -2321,9 +2321,9 @@ static void web_send_show_settings_form(httpd_req_t *req)
         web_send_chunk(req, "</div>");
     }
 
-    web_send_chunk(req, "<p><button class='btn link-like' type='submit'>Uložit a použít vybraný</button></p>");
+    web_send_chunk(req, "<p><button class='btn link-like' type='submit'>Uložit názvy a výběr</button></p>");
     web_send_chunk(req, "</form>");
-    web_send_chunk(req, "<p><small>Slot 1 nesmí být prázdný; při prázdné hodnotě se použije ATEM LOGGER. Při změně aktivního pořadu se automaticky založí nový EDL soubor.</small></p>");
+    web_send_chunk(req, "<p><small>Pokud první název necháte prázdný, použije se ATEM LOGGER. Vybraný název se použije při založení příštího EDL.</small></p>");
     web_send_chunk(req, "</div>");
 }
 
@@ -2342,15 +2342,7 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
     char body[WEB_FORM_BODY_MAX_LEN];
     esp_err_t body_ret = web_receive_form_body(req, body, sizeof(body));
 
-    uint8_t old_active_index = show_config_get_active_index();
-    char old_active_name[SHOW_CONFIG_NAME_MAX_LEN] = {0};
-    show_config_get_active_name(old_active_name, sizeof(old_active_name));
-
     bool ok = (body_ret == ESP_OK);
-    bool active_show_changed = false;
-    bool new_file_requested = false;
-    esp_err_t ret = ESP_OK;
-    esp_err_t new_file_ret = ESP_OK;
 
     if (ok) {
         for (uint8_t i = 0; i < SHOW_CONFIG_SLOT_COUNT; i++) {
@@ -2359,8 +2351,7 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
             snprintf(key, sizeof(key), "name%u", (unsigned)i);
 
             if (web_get_form_value_decoded(body, key, name, sizeof(name)) == ESP_OK) {
-                ret = show_config_set_name(i, name);
-                if (ret != ESP_OK) {
+                if (show_config_set_name(i, name) != ESP_OK) {
                     ok = false;
                     break;
                 }
@@ -2380,8 +2371,7 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
                     value = 0;
                 }
 
-                ret = show_config_set_active_index((uint8_t)value);
-                if (ret != ESP_OK) {
+                if (show_config_set_active_index((uint8_t)value) != ESP_OK) {
                     ok = false;
                 }
             } else {
@@ -2392,24 +2382,6 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
         }
     }
 
-    if (ok) {
-        uint8_t new_active_index = show_config_get_active_index();
-        char new_active_name[SHOW_CONFIG_NAME_MAX_LEN] = {0};
-        show_config_get_active_name(new_active_name, sizeof(new_active_name));
-
-        active_show_changed =
-            (old_active_index != new_active_index) ||
-            (strcmp(old_active_name, new_active_name) != 0);
-
-        // Když se změní aktivní pořad, rovnou přes logger frontu založíme nový EDL soubor.
-        // Díky frontě se nejdřív zpracují případné starší CUT eventy a nový soubor
-        // už dostane nový TITLE podle nově vybraného pořadu.
-        if (active_show_changed) {
-            new_file_ret = logger_events_submit_new_file();
-            new_file_requested = (new_file_ret == ESP_OK);
-        }
-    }
-
     web_send_html_header(req, "ATEM Logger - názvy pořadů uloženy");
     web_send_chunk(req, "<h1>Názvy pořadů</h1>");
     web_send_chunk(req, "<div class='card'>");
@@ -2417,19 +2389,9 @@ static esp_err_t web_save_shows_handler(httpd_req_t *req)
         char active_name[SHOW_CONFIG_NAME_MAX_LEN] = {0};
         show_config_get_active_name(active_name, sizeof(active_name));
         web_send_chunk(req, "<p><span class='ok'>Názvy pořadů byly uloženy do NVS.</span></p>");
-        web_send_chunk(req, "<p>Aktivní pořad: <span class='active-show'>");
+        web_send_chunk(req, "<p>Pořad pro příští EDL: <span class='active-show'>");
         web_send_html_escaped(req, active_name);
         web_send_chunk(req, "</span></p>");
-
-        if (active_show_changed && new_file_requested) {
-            web_send_chunk(req, "<p><span class='ok'>Aktivní pořad se změnil, proto byl přes logger frontu založen nový EDL soubor.</span></p>");
-        } else if (active_show_changed) {
-            web_send_chunk(req, "<p><span class='bad'>Aktivní pořad se změnil, ale požadavek na nový EDL soubor se nepodařilo vložit do fronty: ");
-            web_send_html_escaped(req, esp_err_to_name(new_file_ret));
-            web_send_chunk(req, "</span></p>");
-        } else {
-            web_send_chunk(req, "<p><span class='muted'>Aktivní pořad se nezměnil, aktuální EDL soubor zůstává beze změny.</span></p>");
-        }
     } else {
         web_send_chunk(req, "<p><span class='bad'>Nastavení názvů pořadů se nepodařilo uložit.</span></p>");
     }
