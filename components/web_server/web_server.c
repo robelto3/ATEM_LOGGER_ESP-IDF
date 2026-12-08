@@ -1520,6 +1520,8 @@ static esp_err_t web_api_state_handler(httpd_req_t *req)
 
     web_send_chunk(req, "\"edl_file\":\"");
     web_send_json_escaped(req, session.filename);
+    web_send_chunk(req, "\",\"edl_title\":\"");
+    web_send_json_escaped(req, session.title);
     web_send_chunk(req, "\",\"edl_last_closed_file\":\"");
     web_send_json_escaped(req, session.last_closed_filename);
     web_send_chunk(req, "\",\"edl_error\":\"");
@@ -1561,6 +1563,8 @@ static esp_err_t web_send_edl_command_response(httpd_req_t *req, esp_err_t resul
 
     web_send_chunk(req, "\"edl_file\":\"");
     web_send_json_escaped(req, session.filename);
+    web_send_chunk(req, "\",\"edl_title\":\"");
+    web_send_json_escaped(req, session.title);
     web_send_chunk(req, "\",\"edl_last_closed_file\":\"");
     web_send_json_escaped(req, session.last_closed_filename);
     web_send_chunk(req, "\",\"error\":\"");
