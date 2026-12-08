@@ -53,7 +53,7 @@ static httpd_handle_t s_server = NULL;
 static esp_err_t web_get_query_value(httpd_req_t *req, const char *key, char *value, size_t value_len);
 
 // Režim výpisu souborů držíme jen v RAM.
-// Po resetu je výchozí filtr: soubory se střihy + aktuální soubor.
+// Po resetu se zobrazí soubory s alespoň dvěma střihy.
 typedef enum {
     WEB_FILES_MODE_WITH_CUTS = 0,
     WEB_FILES_MODE_ALL,
@@ -91,31 +91,25 @@ static const char *web_files_mode_label(web_files_mode_t mode)
     case WEB_FILES_MODE_ALL:
         return "všechny soubory";
     case WEB_FILES_MODE_EMPTY:
-        return "soubory se střihy = 0 + aktuální";
+        return "soubory s 0 nebo 1 střihem";
     case WEB_FILES_MODE_WITH_CUTS:
     default:
-        return "soubory se střihy + aktuální";
+        return "soubory s alespoň 2 střihy";
     }
 }
 
-static bool web_files_mode_should_show(web_files_mode_t mode, int cut_count, bool is_current_file)
+static bool web_files_mode_should_show(web_files_mode_t mode, int cut_count)
 {
-    if (mode == WEB_FILES_MODE_ARCHIVE || mode == WEB_FILES_MODE_TRASH) {
-        return true;
-    }
-
-    if (is_current_file) {
-        return true;
-    }
-
     switch (mode) {
     case WEB_FILES_MODE_ALL:
+    case WEB_FILES_MODE_ARCHIVE:
+    case WEB_FILES_MODE_TRASH:
         return true;
     case WEB_FILES_MODE_EMPTY:
-        return cut_count == 0;
+        return cut_count == 0 || cut_count == 1;
     case WEB_FILES_MODE_WITH_CUTS:
     default:
-        return cut_count > 0;
+        return cut_count > 1;
     }
 }
 
@@ -2835,7 +2829,7 @@ static esp_err_t web_files_handler(httpd_req_t *req)
 
     for (unsigned i = 0; i < total_loaded; i++) {
         files[i].cut_count = web_read_edl_info_for_file_location(files[i].name, archive_mode, trash_mode, files[i].edl_title, sizeof(files[i].edl_title));
-        if (web_files_mode_should_show(files_mode, files[i].cut_count, files[i].is_current_file)) {
+        if (web_files_mode_should_show(files_mode, files[i].cut_count)) {
             if (filtered_count != i) {
                 files[filtered_count] = files[i];
             }
